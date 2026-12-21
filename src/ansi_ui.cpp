@@ -47,7 +47,9 @@ std::string render_ansi_frame(const GameState& state, bool color) {
         }
         out << '\n';
     }
-    out << "HP: " << state.player().hp << "/" << state.player().max_hp
+    int hp = state.actors.empty() ? 0 : state.player().hp;
+    int max_hp = state.actors.empty() ? 0 : state.player().max_hp;
+    out << "HP: " << hp << "/" << max_hp
         << " | ATK: +" << state.weapon_bonus
         << " | DEF: +" << state.armor_bonus
         << " | Turn: " << state.turn_count

@@ -50,6 +50,20 @@ void DungeonMap::carve_corridor(Coord a, Coord b) {
 
 namespace {
 
+// Deterministic unbiased integer range over std::mt19937_64 (identical across libc++ and libstdc++).
+int rand_int(std::mt19937_64& rng, int lo, int hi) {
+    if (hi <= lo) {
+        return lo;
+    }
+    uint64_t span = static_cast<uint64_t>(hi - lo) + 1ULL;
+    uint64_t limit = (UINT64_MAX / span) * span;
+    uint64_t v = rng();
+    while (v >= limit) {
+        v = rng();
+    }
+    return lo + static_cast<int>(v % span);
+}
+
 void split_and_carve(int x, int y, int w, int h, int depth, std::mt19937_64& rng,
                      std::vector<Room>& rooms_out) {
     if (w < 4 || h < 4) {
@@ -57,24 +71,20 @@ void split_and_carve(int x, int y, int w, int h, int depth, std::mt19937_64& rng
         return;
     }
     if (depth >= 3 || (w < 14 && h < 12)) {
-        std::uniform_int_distribution<int> rw_dist(3, std::max(3, w - 3));
-        std::uniform_int_distribution<int> rh_dist(3, std::max(3, h - 3));
-        int rw = std::min(w - 2, rw_dist(rng));
-        int rh = std::min(h - 2, rh_dist(rng));
-        std::uniform_int_distribution<int> rx_dist(x + 1, std::max(x + 1, x + w - rw - 1));
-        std::uniform_int_distribution<int> ry_dist(y + 1, std::max(y + 1, y + h - rh - 1));
-        rooms_out.push_back({rx_dist(rng), ry_dist(rng), rw, rh});
+        int rw = std::min(w - 2, rand_int(rng, 3, std::max(3, w - 3)));
+        int rh = std::min(h - 2, rand_int(rng, 3, std::max(3, h - 3)));
+        int rx = rand_int(rng, x + 1, std::max(x + 1, x + w - rw - 1));
+        int ry = rand_int(rng, y + 1, std::max(y + 1, y + h - rh - 1));
+        rooms_out.push_back({rx, ry, rw, rh});
         return;
     }
     bool split_h = (w > h) ? false : ((h > w) ? true : (rng() % 2 == 0));
     if (split_h && h >= 12) {
-        std::uniform_int_distribution<int> sp(6, h - 6);
-        int cut = sp(rng);
+        int cut = rand_int(rng, 6, h - 6);
         split_and_carve(x, y, w, cut, depth + 1, rng, rooms_out);
         split_and_carve(x, y + cut, w, h - cut, depth + 1, rng, rooms_out);
     } else if (w >= 14) {
-        std::uniform_int_distribution<int> sp(7, w - 7);
-        int cut = sp(rng);
+        int cut = rand_int(rng, 7, w - 7);
         split_and_carve(x, y, cut, h, depth + 1, rng, rooms_out);
         split_and_carve(x + cut, y, w - cut, h, depth + 1, rng, rooms_out);
     } else {
@@ -119,6 +129,14 @@ void DungeonMap::generate(uint64_t seed) {
 
     player_spawn = rooms.front().center();
     stairs_pos = rooms.back().center();
+    if (stairs_pos == player_spawn) {
+        const Room& r = rooms.back();
+        Coord alt{r.x + r.w - 1, r.y + r.h - 1};
+        if (alt == player_spawn) {
+            alt = {r.x, r.y};
+        }
+        stairs_pos = alt;
+    }
     set_tile(player_spawn.x, player_spawn.y, Tile::Floor);
     set_tile(stairs_pos.x, stairs_pos.y, Tile::StairsDown);
 }

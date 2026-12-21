@@ -47,13 +47,13 @@ make sanitize
 Sample HUD line:
 
 ```text
-HP: 11/36 | ATK: +0 | DEF: +0 | Turn: 229 | Score: 305
+HP: 23/36 | ATK: +0 | DEF: +0 | Turn: 250 | Score: 155
 ```
 
 ## Design Trade-offs
 
 - **Headless ANSI rendering and deterministic bot driver**: avoiding `ncurses`/SDL keeps the build zero-dependency and lets full multi-hundred-turn simulations run repeatably under ASan/UBSan in CI.
-- **Reconstruct-from-seed `RLK1` saves**: storing the dungeon seed plus dynamic actor, item, and inventory deltas keeps save blobs compact and human-inspectable while validating structure and FNV-1a checksum atomically before mutating state.
+- **Cross-platform `RLK1` saves**: dungeon generation uses an unbiased integer range helper over `std::mt19937_64` (avoiding `std::uniform_int_distribution` differences between `libc++` and `libstdc++`), and saves persist dynamic actor, item, inventory, and explored fog-of-war bitmask state with atomic FNV-1a validation.
 - **4-neighbor orthogonal movement**: restricting A* and combat to cardinal steps keeps corridor navigation predictable and matches the BFS connectivity model.
 
 ## License

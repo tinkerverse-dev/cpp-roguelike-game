@@ -105,7 +105,7 @@ std::vector<Coord> find_path_astar(const DungeonMap& map, Coord start, Coord goa
     struct Node {
         int f;
         int idx;
-        bool operator>(const Node& o) const { return f > o.f; }
+        bool operator>(const Node& o) const { return (f != o.f) ? (f > o.f) : (idx > o.idx); }
     };
     auto manhattan = [](Coord a, Coord b) -> int {
         return std::abs(a.x - b.x) + std::abs(a.y - b.y);

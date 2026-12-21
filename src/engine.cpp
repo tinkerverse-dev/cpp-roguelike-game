@@ -235,6 +235,9 @@ void GameState::advance_world_turns() {
 }
 
 std::string GameState::serialize_save() const {
+    if (actors.empty()) {
+        return {};
+    }
     std::ostringstream ss;
     ss << "RLK1 " << seed << " " << turn_count << " " << score << " "
        << weapon_bonus << " " << armor_bonus << " "
@@ -256,6 +259,23 @@ std::string GameState::serialize_save() const {
     for (const auto& it : inventory) {
         ss << it.id << " " << static_cast<int>(it.kind) << " " << it.power << "\n";
     }
+    const size_t total_cells = static_cast<size_t>(map.width()) * static_cast<size_t>(map.height());
+    const size_t exp_bytes = (total_cells + 7U) / 8U;
+    static constexpr char HEX[] = "0123456789ABCDEF";
+    std::string exp_hex;
+    exp_hex.reserve(exp_bytes * 2U);
+    for (size_t b = 0U; b < exp_bytes; b++) {
+        uint8_t byte_val = 0U;
+        for (size_t bit = 0U; bit < 8U; bit++) {
+            size_t idx = b * 8U + bit;
+            if (idx < fov.explored.size() && fov.explored[idx] != 0U) {
+                byte_val |= static_cast<uint8_t>(1U << bit);
+            }
+        }
+        exp_hex.push_back(HEX[(byte_val >> 4) & 0x0FU]);
+        exp_hex.push_back(HEX[byte_val & 0x0FU]);
+    }
+    ss << "EXP " << exp_hex << "\n";
     std::string payload = ss.str();
     uint32_t csum = hash_str(payload);
     char tail[32];
@@ -308,11 +328,17 @@ bool GameState::deserialize_save(const std::string& blob) {
         int id = 0, isp = 0, g = 0, ax = 0, ay = 0, hp = 0, alive = 0, en = 0, pdir = 1;
         if (!(iss >> id >> isp >> g >> ax >> ay >> hp >> alive >> en >> pdir)) return false;
         if (!tmp.map.in_bounds(ax, ay) || hp < 0 || (alive != 0 && alive != 1)) return false;
+        if (isp != (i == 0U ? 1 : 0)) return false;
+        int cap_hp = (i == 0U) ? pmhp : tmp.actors[i].max_hp;
+        if (hp > cap_hp || (alive == 1 && hp == 0) || (alive == 0 && hp > 0)) return false;
         tmp.actors[i].pos = {ax, ay};
         tmp.actors[i].hp = hp;
         tmp.actors[i].alive = (alive != 0);
         tmp.actors[i].energy = en;
         tmp.actors[i].patrol_dir = (pdir >= 0) ? 1 : -1;
+    }
+    if (tmp.actors[0].pos.x != px || tmp.actors[0].pos.y != py || tmp.actors[0].hp != php) {
+        return false;
     }
 
     size_t fcount = 0U;
@@ -337,6 +363,36 @@ bool GameState::deserialize_save(const std::string& blob) {
         tmp.inventory.push_back({id, kind, default_item_name(kind), pwr, {0, 0}});
     }
 
+    std::string exp_tag, exp_hex;
+    if (!(iss >> exp_tag >> exp_hex) || exp_tag != "EXP") {
+        return false;
+    }
+    const size_t total_cells = static_cast<size_t>(mw) * static_cast<size_t>(mh);
+    const size_t exp_bytes = (total_cells + 7U) / 8U;
+    if (exp_hex.size() != exp_bytes * 2U) {
+        return false;
+    }
+    auto hex_nibble = [](char ch, uint8_t& out) -> bool {
+        if (ch >= '0' && ch <= '9') { out = static_cast<uint8_t>(ch - '0'); return true; }
+        if (ch >= 'A' && ch <= 'F') { out = static_cast<uint8_t>(10 + (ch - 'A')); return true; }
+        if (ch >= 'a' && ch <= 'f') { out = static_cast<uint8_t>(10 + (ch - 'a')); return true; }
+        return false;
+    };
+    std::fill(tmp.fov.explored.begin(), tmp.fov.explored.end(), 0U);
+    for (size_t b = 0U; b < exp_bytes; b++) {
+        uint8_t hi = 0U, lo = 0U;
+        if (!hex_nibble(exp_hex[b * 2U], hi) || !hex_nibble(exp_hex[b * 2U + 1U], lo)) {
+            return false;
+        }
+        uint8_t byte_val = static_cast<uint8_t>((hi << 4) | lo);
+        for (size_t bit = 0U; bit < 8U; bit++) {
+            size_t idx = b * 8U + bit;
+            if (idx < total_cells && ((byte_val >> bit) & 1U) != 0U) {
+                tmp.fov.explored[idx] = 1U;
+            }
+        }
+    }
+
     std::string extra;
     if (iss >> extra) {
         return false;
@@ -351,6 +407,9 @@ bool GameState::deserialize_save(const std::string& blob) {
 }
 
 void run_headless_bot(GameState& state, int max_turns) {
+    if (state.actors.empty() || max_turns <= 0) {
+        return;
+    }
     static constexpr int DX[4] = {1, -1, 0, 0};
     static constexpr int DY[4] = {0, 0, 1, -1};
 

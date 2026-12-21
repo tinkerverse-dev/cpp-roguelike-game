@@ -44,11 +44,14 @@ void test_dungeon_bsp_cellular_connectivity_across_seeds() {
         CHECK(map.get_tile(map.stairs_pos.x, map.stairs_pos.y) == rlg::Tile::StairsDown);
     }
 
-    // Small/invalid dimensions clamp safely to 5x5 without overflow.
+    // Small/invalid dimensions clamp safely to 5x5 without overflow and keep spawn distinct from stairs.
     rlg::DungeonMap tiny(2, -4);
     CHECK(tiny.width() == 5 && tiny.height() == 5);
     tiny.generate(42ULL);
     CHECK(tiny.verify_full_connectivity());
+    CHECK(tiny.player_spawn != tiny.stairs_pos);
+    CHECK(tiny.get_tile(tiny.player_spawn.x, tiny.player_spawn.y) == rlg::Tile::Floor);
+    CHECK(tiny.get_tile(tiny.stairs_pos.x, tiny.stairs_pos.y) == rlg::Tile::StairsDown);
 }
 
 void test_shadowcast_fov_symmetry_wall_blocking_and_bounds() {
@@ -243,22 +246,25 @@ void test_250_turn_deterministic_replay_invariance() {
 }
 
 void test_save_rlk1_roundtrip_and_rejection() {
+    // Run 120 turns so floor items are cleared and bot relies on fog-of-war explored memory.
     rlg::GameState orig;
     orig.new_game(2026ULL);
-    rlg::run_headless_bot(orig, 30);
+    rlg::run_headless_bot(orig, 120);
 
     std::string blob = orig.serialize_save();
     rlg::GameState loaded;
     CHECK(loaded.deserialize_save(blob));
+    CHECK(loaded.fov.explored == orig.fov.explored);
     CHECK(loaded.serialize_save() == blob);
 
-    // Continuing bot 25 more turns from loaded state matches uninterrupted orig!
+    // Continuing bot 40 more turns from loaded state matches uninterrupted orig bit-for-bit!
     rlg::GameState cont_orig = orig;
-    rlg::run_headless_bot(cont_orig, 25);
-    rlg::run_headless_bot(loaded, 25);
+    rlg::run_headless_bot(cont_orig, 40);
+    rlg::run_headless_bot(loaded, 40);
     CHECK(cont_orig.turn_count == loaded.turn_count);
     CHECK(cont_orig.score == loaded.score);
     CHECK(cont_orig.player().pos == loaded.player().pos);
+    CHECK(cont_orig.serialize_save() == loaded.serialize_save());
 
     // Snapshot loaded state before negative deserialization tests (must stay untouched!).
     std::string intact_before = loaded.serialize_save();
@@ -282,11 +288,27 @@ void test_save_rlk1_roundtrip_and_rejection() {
     CHECK(!loaded.deserialize_save(resign_save(wrong_ver)));
 
     // 5. Out-of-bounds map dimensions (mw=9999) with valid recomputed checksum.
-    std::string bad_dims = "RLK1 2026 0 0 0 0 9999 26 0 0\n1 1 36 36\n1\n0 1 64 1 1 36 1 0 1\n0\n0\n";
+    std::string bad_dims = "RLK1 2026 0 0 0 0 9999 26 0 0\n1 1 36 36\n1\n0 1 64 1 1 36 1 0 1\n0\n0\nEXP 00\n";
     CHECK(!loaded.deserialize_save(resign_save(bad_dims)));
+
+    // 6. Missing or corrupted EXP explored bitmask rejected cleanly even with valid checksum.
+    size_t exp_pos = payload.rfind("EXP ");
+    CHECK(exp_pos != std::string::npos);
+    std::string no_exp = payload.substr(0U, exp_pos);
+    CHECK(!loaded.deserialize_save(resign_save(no_exp)));
+    std::string bad_exp = payload;
+    bad_exp[exp_pos + 4U] = 'Z';
+    CHECK(!loaded.deserialize_save(resign_save(bad_exp)));
 
     // Existing GameState must remain completely intact after all rejected loads.
     CHECK(loaded.serialize_save() == intact_before);
+
+    // Uninitialized default-constructed GameState must not crash on render/save/bot.
+    rlg::GameState uninit;
+    CHECK(uninit.serialize_save().empty());
+    rlg::run_headless_bot(uninit, 10);
+    std::string empty_frame = rlg::render_ansi_frame(uninit, false);
+    CHECK(empty_frame.find("HP: 0/0") != std::string::npos);
 }
 
 void test_ansi_ui_color_and_plain_rendering() {
