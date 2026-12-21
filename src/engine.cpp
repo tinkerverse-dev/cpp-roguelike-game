@@ -1,6 +1,7 @@
 #include "roguelike.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <sstream>
 
@@ -17,6 +18,40 @@ uint32_t hash_str(const std::string& s) {
     return h;
 }
 
+std::string default_item_name(ItemKind k) {
+    switch (k) {
+        case ItemKind::Sword: return "Iron Blade";
+        case ItemKind::Shield: return "Oak Shield";
+        case ItemKind::Potion: return "Healing Herb";
+    }
+    return "Item";
+}
+
+bool parse_hex8(const std::string& s, uint32_t& out) {
+    std::string trimmed = s;
+    if (!trimmed.empty() && trimmed.back() == '\n') {
+        trimmed.pop_back();
+    }
+    if (trimmed.size() != 8U) {
+        return false;
+    }
+    uint32_t val = 0U;
+    for (char ch : trimmed) {
+        val <<= 4;
+        if (ch >= '0' && ch <= '9') {
+            val |= static_cast<uint32_t>(ch - '0');
+        } else if (ch >= 'A' && ch <= 'F') {
+            val |= static_cast<uint32_t>(10 + (ch - 'A'));
+        } else if (ch >= 'a' && ch <= 'f') {
+            val |= static_cast<uint32_t>(10 + (ch - 'a'));
+        } else {
+            return false;
+        }
+    }
+    out = val;
+    return true;
+}
+
 }  // namespace
 
 void GameState::new_game(uint64_t world_seed, int width, int height) {
@@ -26,13 +61,14 @@ void GameState::new_game(uint64_t world_seed, int width, int height) {
     weapon_bonus = 0;
     armor_bonus = 0;
     game_over = false;
+    victory = false;
     log.clear();
     floor_items.clear();
     inventory.clear();
 
     map = DungeonMap(width, height);
     map.generate(world_seed);
-    fov = VisibilityGrid(width, height);
+    fov = VisibilityGrid(map.width(), map.height());
 
     actors.clear();
     actors.push_back({0, true, '@', "Hero", map.player_spawn, 36, 36, 6, 2, 100, 0, AiBehavior::Chase, true, 1});
@@ -63,11 +99,13 @@ void GameState::new_game(uint64_t world_seed, int width, int height) {
     }
 
     recompute_fov();
-    log.push_back("Entered the subterranean vault.");
+    log.push_back("Entered the subterranean crypt.");
 }
 
 void GameState::recompute_fov() {
-    compute_shadowcast_fov(map, player().pos, 8, fov);
+    if (!actors.empty()) {
+        compute_shadowcast_fov(map, player().pos, 8, fov);
+    }
 }
 
 static Actor* actor_at(std::vector<Actor>& actors, Coord p) {
@@ -78,7 +116,7 @@ static Actor* actor_at(std::vector<Actor>& actors, Coord p) {
 }
 
 bool GameState::step_player_move(int dx, int dy) {
-    if (game_over || !player().alive) return false;
+    if (game_over || actors.empty() || !player().alive) return false;
     Coord target{player().pos.x + dx, player().pos.y + dy};
     if (!map.is_walkable(target.x, target.y)) {
         return false;
@@ -89,6 +127,7 @@ bool GameState::step_player_move(int dx, int dy) {
         int dmg = std::max(1, atk - mob->base_def);
         mob->hp -= dmg;
         if (mob->hp <= 0) {
+            mob->hp = 0;
             mob->alive = false;
             score += 25;
             log.push_back("Defeated " + mob->name + ".");
@@ -114,6 +153,15 @@ bool GameState::step_player_move(int dx, int dy) {
                 i++;
             }
         }
+        if (map.get_tile(target.x, target.y) == Tile::StairsDown) {
+            turn_count++;
+            score += 100;
+            victory = true;
+            game_over = true;
+            recompute_fov();
+            log.push_back("Descended the stairs to victory.");
+            return true;
+        }
     }
 
     turn_count++;
@@ -123,6 +171,7 @@ bool GameState::step_player_move(int dx, int dy) {
 }
 
 void GameState::step_player_use_potion() {
+    if (game_over || actors.empty() || !player().alive) return;
     for (size_t i = 0U; i < inventory.size(); i++) {
         if (inventory[i].kind == ItemKind::Potion) {
             player().hp = std::min(player().max_hp, player().hp + inventory[i].power);
@@ -189,12 +238,23 @@ std::string GameState::serialize_save() const {
     std::ostringstream ss;
     ss << "RLK1 " << seed << " " << turn_count << " " << score << " "
        << weapon_bonus << " " << armor_bonus << " "
-       << map.width() << " " << map.height() << "\n";
+       << map.width() << " " << map.height() << " "
+       << static_cast<int>(game_over) << " " << static_cast<int>(victory) << "\n";
     ss << player().pos.x << " " << player().pos.y << " " << player().hp << " " << player().max_hp << "\n";
     ss << actors.size() << "\n";
     for (const auto& a : actors) {
         ss << a.id << " " << static_cast<int>(a.is_player) << " " << static_cast<int>(a.glyph) << " "
-           << a.pos.x << " " << a.pos.y << " " << a.hp << " " << static_cast<int>(a.alive) << "\n";
+           << a.pos.x << " " << a.pos.y << " " << a.hp << " " << static_cast<int>(a.alive) << " "
+           << a.energy << " " << a.patrol_dir << "\n";
+    }
+    ss << floor_items.size() << "\n";
+    for (const auto& it : floor_items) {
+        ss << it.id << " " << static_cast<int>(it.kind) << " " << it.power << " "
+           << it.pos.x << " " << it.pos.y << "\n";
+    }
+    ss << inventory.size() << "\n";
+    for (const auto& it : inventory) {
+        ss << it.id << " " << static_cast<int>(it.kind) << " " << it.power << "\n";
     }
     std::string payload = ss.str();
     uint32_t csum = hash_str(payload);
@@ -209,39 +269,84 @@ bool GameState::deserialize_save(const std::string& blob) {
     std::string payload = blob.substr(0U, chk_pos);
     std::string chk_line = blob.substr(chk_pos + 4U);
     uint32_t expected_chk = 0U;
-    if (std::sscanf(chk_line.c_str(), "%8X", &expected_chk) != 1 || hash_str(payload) != expected_chk) {
+    if (!parse_hex8(chk_line, expected_chk) || hash_str(payload) != expected_chk) {
         return false;
     }
 
     std::istringstream iss(payload);
     std::string hdr;
     uint64_t s_seed = 0;
-    int t_cnt = 0, sc = 0, wb = 0, ab = 0, mw = 0, mh = 0;
-    if (!(iss >> hdr >> s_seed >> t_cnt >> sc >> wb >> ab >> mw >> mh) || hdr != "RLK1") {
+    int t_cnt = 0, sc = 0, wb = 0, ab = 0, mw = 0, mh = 0, go = 0, vic = 0;
+    if (!(iss >> hdr >> s_seed >> t_cnt >> sc >> wb >> ab >> mw >> mh >> go >> vic) || hdr != "RLK1") {
         return false;
     }
-    new_game(s_seed, mw, mh);
-    turn_count = t_cnt;
-    score = sc;
-    weapon_bonus = wb;
-    armor_bonus = ab;
+    if (mw < 5 || mh < 5 || mw > 512 || mh > 512 || t_cnt < 0 || sc < 0 || wb < 0 || ab < 0) {
+        return false;
+    }
+    if ((go != 0 && go != 1) || (vic != 0 && vic != 1)) {
+        return false;
+    }
+
+    GameState tmp;
+    tmp.new_game(s_seed, mw, mh);
+    tmp.turn_count = t_cnt;
+    tmp.score = sc;
+    tmp.weapon_bonus = wb;
+    tmp.armor_bonus = ab;
+    tmp.game_over = (go != 0);
+    tmp.victory = (vic != 0);
 
     int px = 0, py = 0, php = 0, pmhp = 0;
     size_t acount = 0U;
-    if (!(iss >> px >> py >> php >> pmhp >> acount) || acount != actors.size()) {
+    if (!(iss >> px >> py >> php >> pmhp >> acount) || acount != tmp.actors.size()) {
+        return false;
+    }
+    if (!tmp.map.in_bounds(px, py) || pmhp <= 0 || php < 0 || php > pmhp) {
         return false;
     }
     for (size_t i = 0U; i < acount; i++) {
-        int id = 0, isp = 0, g = 0, ax = 0, ay = 0, hp = 0, alive = 0;
-        if (!(iss >> id >> isp >> g >> ax >> ay >> hp >> alive)) return false;
-        actors[i].pos = {ax, ay};
-        actors[i].hp = hp;
-        actors[i].alive = (alive != 0);
+        int id = 0, isp = 0, g = 0, ax = 0, ay = 0, hp = 0, alive = 0, en = 0, pdir = 1;
+        if (!(iss >> id >> isp >> g >> ax >> ay >> hp >> alive >> en >> pdir)) return false;
+        if (!tmp.map.in_bounds(ax, ay) || hp < 0 || (alive != 0 && alive != 1)) return false;
+        tmp.actors[i].pos = {ax, ay};
+        tmp.actors[i].hp = hp;
+        tmp.actors[i].alive = (alive != 0);
+        tmp.actors[i].energy = en;
+        tmp.actors[i].patrol_dir = (pdir >= 0) ? 1 : -1;
     }
-    player().pos = {px, py};
-    player().hp = php;
-    player().max_hp = pmhp;
-    recompute_fov();
+
+    size_t fcount = 0U;
+    if (!(iss >> fcount) || fcount > 1024U) return false;
+    tmp.floor_items.clear();
+    for (size_t i = 0U; i < fcount; i++) {
+        int id = 0, k = 0, pwr = 0, ix = 0, iy = 0;
+        if (!(iss >> id >> k >> pwr >> ix >> iy)) return false;
+        if (k < 0 || k > 2 || !tmp.map.in_bounds(ix, iy)) return false;
+        ItemKind kind = static_cast<ItemKind>(k);
+        tmp.floor_items.push_back({id, kind, default_item_name(kind), pwr, {ix, iy}});
+    }
+
+    size_t icount = 0U;
+    if (!(iss >> icount) || icount > 1024U) return false;
+    tmp.inventory.clear();
+    for (size_t i = 0U; i < icount; i++) {
+        int id = 0, k = 0, pwr = 0;
+        if (!(iss >> id >> k >> pwr)) return false;
+        if (k < 0 || k > 2) return false;
+        ItemKind kind = static_cast<ItemKind>(k);
+        tmp.inventory.push_back({id, kind, default_item_name(kind), pwr, {0, 0}});
+    }
+
+    std::string extra;
+    if (iss >> extra) {
+        return false;
+    }
+
+    tmp.player().pos = {px, py};
+    tmp.player().hp = php;
+    tmp.player().max_hp = pmhp;
+    tmp.recompute_fov();
+    *this = std::move(tmp);
     return true;
 }
 

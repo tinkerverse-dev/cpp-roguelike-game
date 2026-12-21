@@ -97,7 +97,10 @@ struct VisibilityGrid {
 
     VisibilityGrid() = default;
     VisibilityGrid(int w, int h)
-        : width(w), height(h), visible(static_cast<size_t>(w * h), 0U), explored(static_cast<size_t>(w * h), 0U) {}
+        : width(w > 0 ? w : 0),
+          height(h > 0 ? h : 0),
+          visible(static_cast<size_t>(width) * static_cast<size_t>(height), 0U),
+          explored(static_cast<size_t>(width) * static_cast<size_t>(height), 0U) {}
 
     bool is_visible(int x, int y) const;
     bool is_explored(int x, int y) const;
@@ -119,6 +122,7 @@ struct GameState {
     int armor_bonus{0};
     std::vector<std::string> log;
     bool game_over{false};
+    bool victory{false};
 
     void new_game(uint64_t world_seed, int width = 44, int height = 26);
     void recompute_fov();

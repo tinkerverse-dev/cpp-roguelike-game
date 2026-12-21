@@ -6,7 +6,9 @@
 namespace rlg {
 
 DungeonMap::DungeonMap(int w, int h)
-    : width_(w), height_(h), tiles_(static_cast<size_t>(w * h), Tile::Wall) {}
+    : width_(std::max(5, w)),
+      height_(std::max(5, h)),
+      tiles_(static_cast<size_t>(width_) * static_cast<size_t>(height_), Tile::Wall) {}
 
 Tile DungeonMap::get_tile(int x, int y) const {
     if (!in_bounds(x, y)) return Tile::Wall;
@@ -48,16 +50,15 @@ void DungeonMap::carve_corridor(Coord a, Coord b) {
 
 namespace {
 
-struct BspNode {
-    int x, y, w, h;
-    std::optional<Room> room;
-};
-
 void split_and_carve(int x, int y, int w, int h, int depth, std::mt19937_64& rng,
                      std::vector<Room>& rooms_out) {
+    if (w < 4 || h < 4) {
+        rooms_out.push_back({x, y, std::max(1, w), std::max(1, h)});
+        return;
+    }
     if (depth >= 3 || (w < 14 && h < 12)) {
-        std::uniform_int_distribution<int> rw_dist(4, std::max(4, w - 3));
-        std::uniform_int_distribution<int> rh_dist(4, std::max(4, h - 3));
+        std::uniform_int_distribution<int> rw_dist(3, std::max(3, w - 3));
+        std::uniform_int_distribution<int> rh_dist(3, std::max(3, h - 3));
         int rw = std::min(w - 2, rw_dist(rng));
         int rh = std::min(h - 2, rh_dist(rng));
         std::uniform_int_distribution<int> rx_dist(x + 1, std::max(x + 1, x + w - rw - 1));
@@ -84,12 +85,12 @@ void split_and_carve(int x, int y, int w, int h, int depth, std::mt19937_64& rng
 }  // namespace
 
 void DungeonMap::generate(uint64_t seed) {
-    tiles_.assign(static_cast<size_t>(width_ * height_), Tile::Wall);
+    tiles_.assign(static_cast<size_t>(width_) * static_cast<size_t>(height_), Tile::Wall);
     rooms.clear();
     std::mt19937_64 rng(seed);
     split_and_carve(1, 1, width_ - 2, height_ - 2, 0, rng, rooms);
     if (rooms.empty()) {
-        rooms.push_back({2, 2, width_ - 4, height_ - 4});
+        rooms.push_back({1, 1, std::max(1, width_ - 2), std::max(1, height_ - 2)});
     }
     for (const auto& r : rooms) {
         carve_room(r);

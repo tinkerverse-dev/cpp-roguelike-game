@@ -68,11 +68,20 @@ void cast_light(const DungeonMap& map, VisibilityGrid& grid, Coord origin, int r
 }  // namespace
 
 void compute_shadowcast_fov(const DungeonMap& map, Coord origin, int radius, VisibilityGrid& grid) {
+    if (grid.width != map.width() || grid.height != map.height()) {
+        grid = VisibilityGrid(map.width(), map.height());
+    }
     std::fill(grid.visible.begin(), grid.visible.end(), 0U);
+    if (radius < 0) {
+        return;
+    }
     if (map.in_bounds(origin.x, origin.y)) {
         size_t oidx = static_cast<size_t>(origin.y * grid.width + origin.x);
         grid.visible[oidx] = 1U;
         grid.explored[oidx] = 1U;
+    }
+    if (radius == 0) {
+        return;
     }
     for (size_t oct = 0U; oct < 8U; oct++) {
         cast_light(map, grid, origin, 1, 1.0f, 0.0f, radius, oct);
@@ -80,12 +89,14 @@ void compute_shadowcast_fov(const DungeonMap& map, Coord origin, int radius, Vis
 }
 
 std::vector<Coord> find_path_astar(const DungeonMap& map, Coord start, Coord goal, int max_steps) {
-    if (start == goal || !map.is_walkable(goal.x, goal.y)) {
+    if (start == goal || max_steps <= 0 ||
+        !map.in_bounds(start.x, start.y) || !map.in_bounds(goal.x, goal.y) ||
+        !map.is_walkable(start.x, start.y) || !map.is_walkable(goal.x, goal.y)) {
         return {};
     }
     const int w = map.width();
     const int h = map.height();
-    const size_t n = static_cast<size_t>(w * h);
+    const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
 
     std::vector<int> g_score(n, 1'000'000);
     std::vector<int> came_from(n, -1);

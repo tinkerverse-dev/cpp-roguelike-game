@@ -1,17 +1,41 @@
 # cpp-roguelike-game
 
-A turn-based terminal roguelike game and deterministic simulation engine written in pure C++20 STL. It combines BSP + cellular cavern dungeon generation with BFS connectivity guarantees, recursive shadowcasting Field of View with fog-of-war memory, A* enemy pathfinding, an energy-based turn scheduler, equipment/inventory progression, checksummed save/load snapshots, and an ANSI terminal UI paired with a headless bot driver for automated CI testing.
+A turn-based terminal roguelike engine and deterministic headless simulation driver written in pure C++20 STL. It pairs BSP + cellular cavern dungeon generation (verified by BFS connectivity) with 8-octant recursive shadowcasting FOV, fog-of-war memory, A* monster pathfinding, an energy-based turn scheduler, equipment/inventory progression, FNV-1a checksummed `RLK1` save/load snapshots, and an ANSI terminal renderer.
 
-## Features
+## Architecture
 
-- Procedural BSP room layout merged with cellular automata pockets and BFS connectivity verification
-- Symmetric 8-octant shadowcasting FOV and explored-tile fog-of-war persistence
-- A* shortest-path navigation and monster behaviors (`Patrol`, `Chase`, `Ranged`)
-- Energy scheduler (`100` threshold per turn), inventory items, and melee/ranged combat
-- Safe checksummed text save/load format (`RLK1`)
-- ANSI color terminal renderer and deterministic headless simulation driver (`run_headless_bot`)
+```text
+  DungeonMap::generate(seed) ---> BSP rooms + corridors + cellular erosion
+                                           |
+                                           v (BFS full-connectivity check)
+  +-------------------------------------------------------------------+
+  |                          GameState Loop                           |
+  |  Player Move / Attack / Pickup / Potion / StairsDown (victory)    |
+  |        |                                                          |
+  |        v                                                          |
+  |  compute_shadowcast_fov() ---> VisibilityGrid (visible+explored)  |
+  |        |                                                          |
+  |        v                                                          |
+  |  advance_world_turns()    ---> Energy >= 100: A* Chase / Ranged / |
+  |                                Patrol AI & melee combat           |
+  +-------------------------------------------------------------------+
+           |                                      |
+           v                                      v
+  render_ansi_frame(color)              serialize_save() / deserialize_save()
+  (ANSI or plain ASCII HUD)             (RLK1 text format + FNV-1a CHK)
+```
 
-## Build and Test
+## Module Layout
+
+- `include/roguelike.hpp`: `DungeonMap`, `VisibilityGrid`, `Actor`, `Item`, `GameState`, bot driver, and ANSI renderer APIs
+- `src/dungeon.cpp`: BSP room partitioning, corridor carving, organic wall erosion, and BFS connectivity check
+- `src/fov_path.cpp`: 8-octant recursive shadowcasting FOV and bounded 4-neighbor A* shortest-path search
+- `src/engine.cpp`: combat, item pickup/potions, death/victory transitions, energy scheduler, `RLK1` save codec, and `run_headless_bot`
+- `src/ansi_ui.cpp`: ANSI color / plain ASCII map and status HUD renderer
+- `src/main.cpp`: CLI entrypoint (`--bot <turns>` with argument validation)
+- `tests/test_main.cpp`: 8 unit tests covering dungeon connectivity, FOV symmetry/blocking, A* detours/bounds, combat/items/death/victory, 250-turn replay determinism, and `RLK1` save rejection
+
+## Build, Run, and Test
 
 ```sh
 make all
@@ -19,6 +43,18 @@ make all
 make test
 make sanitize
 ```
+
+Sample HUD line:
+
+```text
+HP: 11/36 | ATK: +0 | DEF: +0 | Turn: 229 | Score: 305
+```
+
+## Design Trade-offs
+
+- **Headless ANSI rendering and deterministic bot driver**: avoiding `ncurses`/SDL keeps the build zero-dependency and lets full multi-hundred-turn simulations run repeatably under ASan/UBSan in CI.
+- **Reconstruct-from-seed `RLK1` saves**: storing the dungeon seed plus dynamic actor, item, and inventory deltas keeps save blobs compact and human-inspectable while validating structure and FNV-1a checksum atomically before mutating state.
+- **4-neighbor orthogonal movement**: restricting A* and combat to cardinal steps keeps corridor navigation predictable and matches the BFS connectivity model.
 
 ## License
 
