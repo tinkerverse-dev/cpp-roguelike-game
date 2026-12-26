@@ -1,5 +1,8 @@
 # cpp-roguelike-game
 
+[![CI](https://github.com/tinkerverse-dev/cpp-roguelike-game/actions/workflows/ci.yml/badge.svg)](https://github.com/tinkerverse-dev/cpp-roguelike-game/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 A turn-based terminal roguelike engine and deterministic headless simulation driver written in pure C++20 STL. It pairs BSP + cellular cavern dungeon generation (verified by BFS connectivity) with 8-octant recursive shadowcasting FOV, fog-of-war memory, A* monster pathfinding, an energy-based turn scheduler, equipment/inventory progression, FNV-1a checksummed `RLK1` save/load snapshots, and an ANSI terminal renderer.
 
 ## Architecture
